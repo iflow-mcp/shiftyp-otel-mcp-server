@@ -1,10 +1,11 @@
 import { Client as OSClient } from '@opensearch-project/opensearch';
 import { BaseSearchAdapter } from './base/searchAdapter.js';
 import { OpenSearchAdapter } from './opensearch/opensearchAdapter.js';
+import { MockAdapter } from './mock/mockAdapter.js';
 import { logger } from '../utils/logger.js';
 
 export interface AdapterConfig {
-  backend?: 'auto' | 'opensearch';
+  backend?: 'auto' | 'opensearch' | 'mock';
   baseURL: string;
   apiKey?: string;
   username?: string;
@@ -21,13 +22,13 @@ async function detectBackendType(config: AdapterConfig): Promise<'opensearch'> {
   try {
     const osClient = new OSClient({
       node: config.baseURL,
-      auth: config.apiKey 
-        ? { apiKey: config.apiKey }
+      auth: config.apiKey
+        ? ({ apiKey: config.apiKey } as any)
         : config.username && config.password
-        ? { username: config.username, password: config.password }
+        ? ({ username: config.username, password: config.password } as any)
         : undefined
     });
-    
+
     const info = await osClient.info();
     if (info.body?.version) {
       logger.info('Detected OpenSearch backend', { version: info.body.version });
@@ -37,7 +38,7 @@ async function detectBackendType(config: AdapterConfig): Promise<'opensearch'> {
     logger.error('Failed to detect backend type', { error });
     throw new Error('Unable to detect OpenSearch backend. Please check your connection settings.');
   }
-  
+
   return 'opensearch';
 }
 
@@ -45,16 +46,22 @@ async function detectBackendType(config: AdapterConfig): Promise<'opensearch'> {
  * Creates an appropriate adapter based on the backend type
  */
 export async function createAdapter(config: AdapterConfig): Promise<BaseSearchAdapter> {
-  let backendType: 'opensearch';
-  
+  let backendType: 'opensearch' | 'mock';
+
+  // Check for mock mode (for testing)
+  if (config.backend === 'mock' || process.env.MOCK_MODE === 'true') {
+    logger.info('Using mock adapter for testing');
+    return new MockAdapter();
+  }
+
   if (config.backend === 'auto' || !config.backend) {
     backendType = await detectBackendType(config);
   } else {
     backendType = 'opensearch';
   }
-  
+
   logger.info('Creating adapter', { backendType });
-  
+
   return new OpenSearchAdapter(config);
 }
 
@@ -63,45 +70,45 @@ export async function createAdapter(config: AdapterConfig): Promise<BaseSearchAd
  */
 export class AdapterFactory {
   private static instances = new Map<string, BaseSearchAdapter>();
-  
+
   /**
    * Get or create an adapter instance
    */
   static async getInstance(config: AdapterConfig): Promise<BaseSearchAdapter> {
     const key = `${config.backend || 'auto'}-${config.baseURL}`;
-    
+
     if (!this.instances.has(key)) {
       const adapter = await createAdapter(config);
       this.instances.set(key, adapter);
     }
-    
+
     return this.instances.get(key)!;
   }
-  
+
   /**
    * Clear cached instances
    */
   static clearCache(): void {
     this.instances.clear();
   }
-  
+
   /**
    * Check if a backend supports a specific feature
    */
   static async checkFeatureSupport(
-    config: AdapterConfig, 
+    config: AdapterConfig,
     feature: keyof ReturnType<BaseSearchAdapter['getCapabilities']>
   ): Promise<boolean> {
     const adapter = await this.getInstance(config);
     const capabilities = adapter.getCapabilities();
-    
+
     if (feature === 'ml' || feature === 'search' || feature === 'aggregations') {
       return Object.values(capabilities[feature]).some(v => v === true);
     }
-    
+
     return false;
   }
-  
+
   /**
    * Get detailed capability information
    */

@@ -37,14 +37,15 @@ let searchAdapter: BaseSearchAdapter;
 
 async function detectAndConnectToSearchEngine() {
   try {
-    logger.info('Attempting to detect search engine type', { 
+    logger.info('Attempting to detect search engine type', {
       url: config.connection.baseURL,
-      backend: config.backend 
+      backend: config.backend
     });
-    
+
     // Create the appropriate adapter with configuration
+    // Support mock mode for testing
     searchAdapter = await AdapterFactory.getInstance({
-      backend: config.backend,
+      backend: process.env.MOCK_MODE === 'true' ? 'mock' : config.backend,
       baseURL: config.connection.baseURL || process.env.OPENSEARCH_URL || process.env.ELASTICSEARCH_URL || '',
       username: config.connection.username,
       password: config.connection.password,
@@ -53,18 +54,18 @@ async function detectAndConnectToSearchEngine() {
       maxRetries: config.connection.maxRetries,
       retryDelay: config.connection.retryDelay
     });
-    
+
     // Validate connection and get info
     const isHealthy = await searchAdapter.isHealthy();
     const versionInfo = await searchAdapter.getVersion();
     const adapterType = searchAdapter.getType();
-    
-    logger.info(`Successfully connected to ${adapterType}`, { 
+
+    logger.info(`Successfully connected to ${adapterType}`, {
       healthy: isHealthy,
       version: versionInfo.version,
-      distribution: versionInfo.distribution 
+      distribution: versionInfo.distribution
     });
-    
+
     // Check data availability
     try {
       const indices = await searchAdapter.getIndices();
@@ -79,14 +80,14 @@ async function detectAndConnectToSearchEngine() {
     } catch (err) {
       logger.warn('Could not list indices', { error: err instanceof Error ? err.message : String(err) });
     }
-    
-    return { 
-      valid: isHealthy, 
-      type: adapterType, 
-      version: versionInfo.version 
+
+    return {
+      valid: isHealthy,
+      type: adapterType,
+      version: versionInfo.version
     };
   } catch (err) {
-    logger.error('Failed to connect to search engine', { 
+    logger.error('Failed to connect to search engine', {
       url: config.connection.baseURL,
       error: err instanceof Error ? err.message : String(err),
       stack: err instanceof Error ? err.stack : undefined
@@ -101,16 +102,16 @@ async function detectAndConnectToSearchEngine() {
 function validateAndLogToolsAndResources() {
   // @ts-ignore - getToolNames is available but not typed
   const toolNames = server.getToolNames ? server.getToolNames() : [];
-  logger.info('Registered tools with MCP server:', { 
+  logger.info('Registered tools with MCP server:', {
     count: toolNames.length,
-    tools: toolNames 
+    tools: toolNames
   });
 
   // Log resources
   // @ts-ignore - getResources is available but not typed
   const resources = server.getResources ? server.getResources() : [];
   logger.info('Registered resources:', { resources });
-  
+
   // Log tools by category from our registry
   const toolsByCategory = globalToolRegistry.getToolsByCategories();
   logger.info('Available tools by category:', {
@@ -127,9 +128,9 @@ detectAndConnectToSearchEngine().then(async (connectionResult) => {
     logger.error('Failed to validate search engine connection. Check your configuration.');
     process.exit(1);
   }
-  
+
   logger.info(`Successfully connected to ${connectionResult.type} version ${connectionResult.version}`);
-  
+
   // Register all MCP tools with the server after validating connection
   try {
     // Get adapter capabilities to show what features are available
@@ -139,16 +140,16 @@ detectAndConnectToSearchEngine().then(async (connectionResult) => {
       search: capabilities.search,
       aggregations: capabilities.aggregations
     });
-    
+
     // Register tools with the MCP server
     await registerAllTools(server, searchAdapter as any);
-    
+
     // Get the actually registered tools
     const registeredTools = globalToolRegistry.createTools(searchAdapter);
     logger.info(`Successfully registered ${registeredTools.size} MCP tools for ${connectionResult.type}`, {
       tools: Array.from(registeredTools.keys())
     });
-    
+
     // Log ML tool availability
     if (capabilities.ml.anomalyDetection || capabilities.ml.forecasting || capabilities.ml.clustering) {
       logger.info('ML capabilities available:', {
@@ -164,14 +165,14 @@ detectAndConnectToSearchEngine().then(async (connectionResult) => {
       stack: error instanceof Error ? error.stack : undefined
     });
   }
-  
+
   // Add transports
   // @ts-ignore - addTransport is available but not typed
   server.connect(new StdioServerTransport());
-  
+
   // Log registered tools and resources
   validateAndLogToolsAndResources();
-  
+
   // @ts-ignore - name and version properties are available but not typed
   logger.info(`MCP server started with name: ${server.name}, version: ${server.version}`);
 }).catch(err => {
